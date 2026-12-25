@@ -1,0 +1,101 @@
+name: Render Rathinamo Minecraft Glow V3
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preview_5sec_cycles = 5s Scene 1 test | auto_8_scenes = full 40s (0:50-1:30) | custom_blend_farm = assets/custom_scene.blend"
+        required: true
+        default: "preview_5sec_cycles"
+        type: choice
+        options:
+          - preview_5sec_cycles
+          - auto_8_scenes
+          - custom_blend_farm
+      quality:
+        description: "fast_preview = ~3 min test | cinema_1080 = fast crisp 1080p (~15-22m) | ultra_1080 = max samples"
+        required: true
+        default: "fast_preview"
+        type: choice
+        options:
+          - fast_preview
+          - cinema_1080
+          - ultra_1080
+      aspect_ratio:
+        description: "Aspect Ratio"
+        required: true
+        default: "1:1_square"
+        type: choice
+        options:
+          - 1:1_square
+          - 9:16_shorts
+
+jobs:
+  render-parallel:
+    name: Render Slot \${{ matrix.slot }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6, 7, 8]
+
+    steps:
+      - name: Skip slots 2-8 during 5-second preview
+        id: guard
+        shell: bash
+        run: |
+          if [ "${{ inputs.mode }}" = "preview_5sec_cycles" ] && [ "${{ matrix.slot }}" != "1" ]; then
+            echo "skip=true" >> "\$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "\$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Install headless Blender 4.2 system libraries & fonts
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 \
+            libgl1 libegl1 libglu1-mesa libsm6 libice6 libxkbcommon0 libgomp1 \
+            fonts-dejavu-core fonts-liberation xz-utils curl unzip
+
+      - name: Auto-unzip V3 project archive if present
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE=\$(find . -maxdepth 1 -name '*glow-v3*.zip' | head -n 1 || true)
+          if [ -z "\$ZIP_FILE" ]; then
+            ZIP_FILE=\$(find . -maxdepth 1 -name '*.zip' | sort -r | head -n 1 || true)
+          fi
+          if [ -n "\$ZIP_FILE" ]; then
+            echo "Extracting \$ZIP_FILE..."
+            unzip -o "\$ZIP_FILE" -x ".github/*" -d .
+          fi
+          test -f "scripts/render_scene.py"
+          test -f "scripts/build_scenes.py"
+          test -f "lyrics.json"
+          test -f "config.json"
+
+      - name: Cache Blender 4.2.0 LTS
+        if: steps.guard.outputs.skip != 'true'
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.0
+          key: blender-4.2.0-linux-x64-v3
+
+      - name: Download Blender 4.2.0 LTS if not cached
+        if: steps.guard.outputs.skip != 'true' && steps.cache-blender.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "\$HOME/blender-4.2.0"
+          curl -fL --retry 3 "
